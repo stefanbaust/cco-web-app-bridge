@@ -4,6 +4,14 @@
     {
       "edition": "CLOUD",
       "featurePack": "2503"
+    },
+    {
+      "edition": "CLOUD",
+      "featurePack": "2602"
+    },
+    {
+      "edition": "CLOUD",
+      "featurePack": "2607"
     }
   ]
 }

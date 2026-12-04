@@ -66,7 +66,8 @@ Plugin.__PREFIX__BridgePlugin = class __PREFIX__BridgePlugin {
                         content: {
                             component: 'HtmlComponent',
                             props: {
-                                content: `<div id="${hostId}" style="width:100%; height:100%;"></div>`
+                                content: `<div id="${hostId}" style="width:100%; height:100%;"></div>`,
+                                allowedTagsForTextAsInnerHTML: ['div'] // FP2607+: lets the host <div> pass the sanitizer
                             }
                         }
                     }
@@ -102,6 +103,10 @@ Plugin.__PREFIX__BridgePlugin = class __PREFIX__BridgePlugin {
     // assigned to innerHTML, which strips <iframe> markup entirely. Only a plain
     // host <div> survives the sanitizer, so the iframe has to be attached via
     // the DOM API — and re-attached whenever the NGUI re-renders the host.
+    // Since cloud FP2607 the sanitizer keeps only text-formatting tags (b, i,
+    // br, ...) and drops the host <div> too, unless the HtmlComponent input
+    // `allowedTagsForTextAsInnerHTML` (new in FP2607) lists it; both hosts set
+    // it to ['div']. Older feature packs do not know the input and ignore it.
     _ensureIframeMounted(hostId, iframeId, url, onMount) {
         this._iframeMounts = this._iframeMounts || {};
         this._iframeMounts[hostId] = () => {
@@ -308,7 +313,8 @@ Plugin.__PREFIX__BridgePlugin = class __PREFIX__BridgePlugin {
             componentConfig: {
                 component: 'HtmlComponent',
                 props: {
-                    content: `<div id="${hostId}" style="width:100%; height:100%;"></div>`
+                    content: `<div id="${hostId}" style="width:100%; height:100%;"></div>`,
+                    allowedTagsForTextAsInnerHTML: ['div'] // FP2607+: lets the host <div> pass the sanitizer
                 }
             },
             hideCancelButton: false,
