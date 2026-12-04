@@ -119,7 +119,9 @@ The bridge publishes the embedded view under the DynamicProperties key `MY_WEBVI
 }
 ```
 
-The NGUI resolves `extendedFunction` at render time: the `#dynamicProperties:` prefix wires the component's props to the bridge's DynamicProperties entry, so the iframe appears where the node sits (verified on cloud edition 3.0 FP2503).
+The NGUI resolves `extendedFunction` at render time: the `#dynamicProperties:` prefix wires the component's props to the bridge's DynamicProperties entry, so the iframe appears where the node sits (verified on cloud edition 3.0 FP2503, FP2602 and FP2607).
+
+From FP2607 on, the NGUI `HtmlComponent` keeps only text-formatting tags (`b`, `i`, `br`, …) unless its input `allowedTagsForTextAsInnerHTML` allows more. The bridge sets it to `['div']` for its iframe hosts since 0.1.6; older bridge versions render an empty area on FP2607. If your plugin puts its own markup into an `HtmlComponent`, list the tags it needs in that input as well.
 
 Via the Manager API this is one call (the `extendedFunction` value is the JSON above, serialized into a string):
 
