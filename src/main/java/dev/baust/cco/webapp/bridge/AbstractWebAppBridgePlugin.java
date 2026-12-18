@@ -24,6 +24,7 @@ import com.sap.scco.ap.plugin.PluginConfigurationType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import net.sf.json.JSONObject;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -42,12 +43,16 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 public abstract class AbstractWebAppBridgePlugin extends BasePlugin {
 
@@ -75,6 +80,9 @@ public abstract class AbstractWebAppBridgePlugin extends BasePlugin {
             Map.entry("ico", "image/x-icon"),
             Map.entry("txt", "text/plain")
     );
+
+    /** Characters allowed in one segment of a resource path (letters, digits, common file-name signs). */
+    private static final Pattern SAFE_PATH_SEGMENT = Pattern.compile("[\\p{L}\\p{N}._~!$&'()+,;=@-]+");
 
     private static final Set<String> STRIPPED_HEADERS = Set.of(
             "x-frame-options",
@@ -359,28 +367,57 @@ public abstract class AbstractWebAppBridgePlugin extends BasePlugin {
     // -------------------------------------------------------
 
     private void serveResource(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        String path = request.getParameter("path");
-
-        if (path == null || path.isEmpty() || path.contains("..")) {
+        List<String> segments = resourcePathSegments(request.getParameter("path"));
+        if (segments.isEmpty()) {
             sendPlainTextError(response, HttpServletResponse.SC_BAD_REQUEST, "Invalid path");
             return;
         }
-
-        // Strip leading slash — remote apps may have root-relative paths
-        while (path.startsWith("/")) {
-            path = path.substring(1);
-        }
-
-        if (path.isEmpty()) {
-            sendPlainTextError(response, HttpServletResponse.SC_BAD_REQUEST, "Invalid path");
-            return;
-        }
+        String path = String.join("/", segments);
 
         if (isRemoteMode()) {
-            serveRemoteResource(path, response);
+            serveRemoteResource(path, segments, response);
         } else {
             serveLocalResource(path, response);
         }
+    }
+
+    /**
+     * Splits a requested resource path into validated segments, or returns an empty list if the
+     * path is not acceptable. Leading slashes are dropped (remote apps may use root-relative
+     * paths). Every segment must consist of plain file-name characters only: no {@code .} or
+     * {@code ..} segment, no empty segment, no backslash, percent sign, colon, query or fragment
+     * character. That keeps local lookups inside {@code /app/} on the classpath and remote
+     * requests below the configured base URL, also when OkHttp would resolve encoded dot segments.
+     */
+    static List<String> resourcePathSegments(String rawPath) {
+        if (rawPath == null) {
+            return List.of();
+        }
+        String path = rawPath;
+        while (path.startsWith("/")) {
+            path = path.substring(1);
+        }
+        if (path.isEmpty()) {
+            return List.of();
+        }
+        List<String> segments = new ArrayList<>();
+        for (String segment : path.split("/", -1)) {
+            if (!SAFE_PATH_SEGMENT.matcher(segment).matches() || ".".equals(segment) || "..".equals(segment)) {
+                return List.of();
+            }
+            segments.add(segment);
+        }
+        // Defence in depth: the normalised path must stay below the resource root.
+        Path root = Paths.get("app");
+        try {
+            Path resolved = root.resolve(String.join("/", segments)).normalize();
+            if (!resolved.startsWith(root) || resolved.equals(root)) {
+                return List.of();
+            }
+        } catch (InvalidPathException e) {
+            return List.of();
+        }
+        return List.copyOf(segments);
     }
 
     private void serveLocalResource(String path, HttpServletResponse response) throws IOException {
@@ -400,7 +437,7 @@ public abstract class AbstractWebAppBridgePlugin extends BasePlugin {
         }
     }
 
-    private void serveRemoteResource(String path, HttpServletResponse response) throws IOException {
+    private void serveRemoteResource(String path, List<String> segments, HttpServletResponse response) throws IOException {
         // Special case: pos-bridge-sdk.js is always served from classpath
         if ("pos-bridge-sdk.js".equals(path)) {
             serveClasspathResource("/pos-bridge-sdk.js", response);
@@ -415,8 +452,16 @@ public abstract class AbstractWebAppBridgePlugin extends BasePlugin {
             return;
         }
 
-        String url = getRemoteBaseUrl() + "/" + path;
-        Request request = new Request.Builder().url(url).get().build();
+        HttpUrl baseUrl = HttpUrl.parse(getRemoteBaseUrl());
+        if (baseUrl == null) {
+            sendPlainTextError(response, HttpServletResponse.SC_FORBIDDEN, "Invalid remote base URL");
+            return;
+        }
+        HttpUrl.Builder urlBuilder = baseUrl.newBuilder();
+        for (String segment : segments) {
+            urlBuilder.addPathSegment(segment);
+        }
+        Request request = new Request.Builder().url(urlBuilder.build()).get().build();
 
         try (Response upstreamResponse = httpClient.newCall(request).execute()) {
             if (!upstreamResponse.isSuccessful()) {
