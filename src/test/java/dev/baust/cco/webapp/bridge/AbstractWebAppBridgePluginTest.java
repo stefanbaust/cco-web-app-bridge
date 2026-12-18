@@ -65,6 +65,7 @@ class AbstractWebAppBridgePluginTest {
         });
         failingUpstream.start();
         failingUpstreamUrl = "http://127.0.0.1:" + failingUpstream.getAddress().getPort();
+        startRecordingUpstream();
     }
 
     @AfterAll
@@ -77,8 +78,7 @@ class AbstractWebAppBridgePluginTest {
     private static String recordingUpstreamUrl;
     private static final List<String> recordedPaths = new CopyOnWriteArrayList<>();
 
-    @BeforeAll
-    static void startRecordingUpstream() throws IOException {
+    private static void startRecordingUpstream() throws IOException {
         recordingUpstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         recordingUpstream.createContext("/", exchange -> {
             recordedPaths.add(exchange.getRequestURI().getRawPath());
@@ -191,24 +191,13 @@ class AbstractWebAppBridgePluginTest {
     // Local resource serving
     // -------------------------------------------------------
 
-    @Test
-    void rejectsPathTraversalAsPlainText() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"../secret.txt", "///", "<script>alert(1)</script>.js"})
+    void invalidPathIsRejectedAsPlainTextWithoutEcho(String path) throws Exception {
         TestPlugin plugin = new TestPlugin(null, false);
         CapturedResponse response = new CapturedResponse();
 
-        plugin.handleBridgeServletGet(null, new Object[]{resourceRequest("../secret.txt"), response.mock});
-
-        verify(response.mock).setStatus(HttpServletResponse.SC_BAD_REQUEST);
-        verify(response.mock).setContentType("text/plain");
-        assertEquals("Invalid path", response.writerBody.toString());
-    }
-
-    @Test
-    void rejectsSlashOnlyPathAsPlainText() throws Exception {
-        TestPlugin plugin = new TestPlugin(null, false);
-        CapturedResponse response = new CapturedResponse();
-
-        plugin.handleBridgeServletGet(null, new Object[]{resourceRequest("///"), response.mock});
+        plugin.handleBridgeServletGet(null, new Object[]{resourceRequest(path), response.mock});
 
         verify(response.mock).setStatus(HttpServletResponse.SC_BAD_REQUEST);
         verify(response.mock).setContentType("text/plain");
@@ -225,19 +214,6 @@ class AbstractWebAppBridgePluginTest {
         verify(response.mock).setStatus(HttpServletResponse.SC_NOT_FOUND);
         verify(response.mock).setContentType("text/plain");
         assertEquals("Resource not found: does-not-exist.js", response.writerBody.toString());
-    }
-
-    @Test
-    void markupInPathIsRejectedWithoutEcho() throws Exception {
-        TestPlugin plugin = new TestPlugin(null, false);
-        CapturedResponse response = new CapturedResponse();
-
-        plugin.handleBridgeServletGet(null,
-                new Object[]{resourceRequest("<script>alert(1)</script>.js"), response.mock});
-
-        verify(response.mock).setStatus(HttpServletResponse.SC_BAD_REQUEST);
-        verify(response.mock).setContentType("text/plain");
-        assertEquals("Invalid path", response.writerBody.toString());
     }
 
     @ParameterizedTest
@@ -269,7 +245,7 @@ class AbstractWebAppBridgePluginTest {
         plugin.handleBridgeServletGet(null, new Object[]{resourceRequest("%2e%2e/admin.js"), response.mock});
 
         verify(response.mock).setStatus(HttpServletResponse.SC_BAD_REQUEST);
-        assertEquals(List.of(), recordedPaths);
+        assertTrue(recordedPaths.isEmpty(), "no upstream request");
     }
 
     @Test
@@ -279,7 +255,8 @@ class AbstractWebAppBridgePluginTest {
 
         plugin.handleBridgeServletGet(null, new Object[]{resourceRequest("/assets/main.js"), response.mock});
 
-        assertEquals(List.of("/base/assets/main.js"), recordedPaths);
+        List<String> requested = List.copyOf(recordedPaths);
+        assertEquals(List.of("/base/assets/main.js"), requested);
         assertTrue(response.streamBody.toString(StandardCharsets.UTF_8).contains("upstream ok"));
     }
 
